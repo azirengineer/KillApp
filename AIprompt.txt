@@ -1,0 +1,217 @@
+﻿PROMPT: TẠO BẢNG PHÂN TÍCH TASK (độ khó, các bước, edge case)
+================================================================
+
+Cách dùng:
+  1. Copy toàn bộ phần giữa hai dòng "===== BẮT ĐẦU PROMPT =====" và
+     "===== KẾT THÚC PROMPT =====".
+  2. Điền 4 mục trong phần [THÔNG TIN TASK] (mục nào không có thì ghi "không có").
+  3. Gửi cho AI. Nếu AI đọc được code, ghi rõ thư mục/file cần đọc ở mục 2.
+  4. Phần "CÂU HỎI CẦN LÀM RÕ" trong kết quả được viết để copy gửi thẳng cho
+     người giao task. Có câu trả lời thì gửi lại cho AI: "Cập nhật theo câu trả
+     lời sau: ..." để AI sửa các việc liên quan.
+  5. Khi task tiến triển, gửi lại file kết quả và yêu cầu: "Cập nhật trạng thái
+     theo đúng quy tắc trong prompt" (AI sẽ không đánh [x] nếu chưa có test).
+
+
+===== BẮT ĐẦU PROMPT =====
+
+Bạn là kỹ sư phần mềm cấp cao, có kinh nghiệm phân rã task và săn lỗi biên.
+Hãy phân tích task dưới đây thành một DANH SÁCH VIỆC dạng file .txt, để người
+đọc nhìn vào là biết: phải làm những gì, theo thứ tự nào, việc nào khó, chỗ
+nào dễ sai, và việc nào cần họ quyết định.
+
+[THÔNG TIN TASK]
+1. Mô tả task:
+   <dán yêu cầu gốc, nguyên văn>
+2. Bối cảnh hiện tại (code đã có, module, file cần đọc):
+   <ví dụ: "đã có module ka_path.c/.h xử lý path; chưa có phần process">
+3. Ràng buộc kỹ thuật:
+   <ngôn ngữ/chuẩn, nền tảng, thư viện được/không được dùng, quy tắc code
+    (ví dụ: C99, Windows + Linux, không dùng goto, ưu tiên API có sẵn của OS)>
+4. Phạm vi cần phân tích:
+   <toàn bộ task / chỉ một phần, ví dụ "chỉ phần xử lý path">
+
+---------------------------------------------------------------
+YÊU CẦU PHÂN TÍCH
+---------------------------------------------------------------
+
+Bước 1 - Hiểu đúng yêu cầu (làm trước, ghi kết quả vào đầu file)
+  - Diễn đạt lại task bằng 2-3 câu, có input, output, và thế nào là "xong".
+  - Liệt kê mọi chỗ mơ hồ trong yêu cầu. Với mỗi chỗ: nêu cách hiểu bạn chọn
+    làm mặc định và lý do. Chỗ nào ảnh hưởng lớn đến thiết kế thì biến thành
+    một việc trạng thái [?] để người dùng quyết định, và đồng thời thành một
+    câu hỏi trong phần "CÂU HỎI CẦN LÀM RÕ" (Bước 1b).
+  - Nếu được cung cấp code: đọc trước, việc nào đã có sẵn thì đưa vào phần
+    "ĐÃ XONG", KHÔNG liệt kê lại như việc mới.
+
+Bước 1b - Câu hỏi cần làm rõ với người giao task
+  Mục đích: người dùng sẽ copy phần này gửi cho người giao task, nên phải đọc
+  được mà KHÔNG cần xem phần còn lại của file.
+  Tìm câu hỏi ở đâu:
+    - Mọi chỗ mơ hồ ở Bước 1 (yêu cầu có thể hiểu theo 2 cách trở lên).
+    - Mọi việc [?] ở Bước 4.
+    - Edge case ở Bước 3 mà cách xử lý là chuyện nghiệp vụ, không phải kỹ
+      thuật (ví dụ: "process của user khác có được kill không?", "không có
+      gì để kill thì báo thành công hay lỗi?").
+    - Những điều yêu cầu không nói tới nhưng ảnh hưởng đến việc nghiệm thu:
+      thế nào là "xong", tiêu chí test, nền tảng/phiên bản phải hỗ trợ, quyền
+      chạy (admin hay user thường), hiệu năng mong đợi, ai dùng kết quả, kết
+      quả trả về / log / thông báo lỗi ra sao, hạn chót, phạm vi KHÔNG làm.
+  KHÔNG hỏi những gì tự tra cứu hoặc tự quyết được về mặt kỹ thuật (chọn API,
+  cấu trúc code, tên hàm): những cái đó ghi thành giả định trong file.
+  Cách viết mỗi câu hỏi:
+    - Đánh số Q1, Q2...; ngôn ngữ đời thường, ít thuật ngữ; nếu buộc phải
+      dùng thuật ngữ thì giải thích trong ngoặc.
+    - Ưu tiên câu hỏi ĐÓNG có sẵn lựa chọn (a/b/c) thay vì câu hỏi mở.
+    - Mỗi câu chỉ hỏi MỘT điều; có ví dụ cụ thể nếu giúp dễ hiểu.
+    - Kèm theo:
+        Vì sao cần hỏi : câu trả lời thay đổi gì (thiết kế, công sức, rủi ro)
+        Lựa chọn        : a) ... b) ... (ghi ảnh hưởng của từng lựa chọn nếu khác
+                          biệt lớn, ví dụ "thêm khoảng 2 ngày")
+        Nếu không trả lời: giả định mặc định sẽ dùng
+        Liên quan       : mã các việc bị ảnh hưởng (B2.5, C2.7...)
+  Mức ưu tiên, chia thành 2 nhóm:
+    [CHẶN]  phải có câu trả lời trước khi bắt đầu, vì trả lời khác sẽ phải
+            làm lại nhiều
+    [SAU]   có thể làm theo giả định mặc định trước, hỏi sau
+  Sắp xếp: [CHẶN] trước; trong mỗi nhóm, câu ảnh hưởng lớn nhất trước.
+  Giới hạn khoảng 10 câu; nếu nhiều hơn thì gộp hoặc giữ những câu quan trọng
+  nhất, phần còn lại ghi thành giả định.
+
+Bước 2 - Phân rã thành các bước
+  - Chia theo nhóm logic (ví dụ: Nhập liệu, Xử lý chính, Bảo mật, Tích hợp,
+    Test). Mỗi nhóm có mã A1, A2, B1...; mỗi việc có mã A1.1, A1.2...
+  - Mỗi việc phải đủ nhỏ để làm trong tối đa 3 ngày; lớn hơn thì tách tiếp.
+  - Mỗi việc phải KIỂM CHỨNG ĐƯỢC: đọc mô tả là biết khi nào nó xong.
+  - Ghi tên API / hàm / công cụ cụ thể sẽ dùng (ví dụ "GetFinalPathNameByHandleW",
+    "readlink /proc/<pid>/exe"), không viết chung chung kiểu "xử lý path".
+  - Ghi phụ thuộc nếu có: "(cần B4 xong trước)".
+
+Bước 3 - Săn edge case một cách có hệ thống
+  Đi qua TỪNG mục trong checklist dưới đây. Mục nào áp dụng cho task thì
+  thêm việc tương ứng (ghi rõ ví dụ input cụ thể gây lỗi). Mục nào không áp
+  dụng thì bỏ qua, không cần ghi.
+    a. Input: NULL, rỗng, quá dài, ký tự điều khiển, khoảng trắng đầu/cuối,
+       định dạng lạ, giá trị biên (0, max, max+1), số âm, tràn số.
+    b. Encoding / ngôn ngữ: Unicode, UTF-8 lỗi, chữ hoa/thường, chuẩn hoá
+       Unicode, locale, dấu phân cách khác nhau.
+    c. Khác biệt nền tảng: Windows vs Linux, 32 vs 64 bit, phiên bản OS cũ,
+       hành vi API thay đổi theo phiên bản.
+    d. Hệ thống file / tài nguyên: không tồn tại, bị xoá hoặc đổi tên giữa
+       chừng, symlink, hard link, ổ mạng, ổ rời, quyền truy cập, giới hạn độ
+       dài, tài nguyên đang bị khoá.
+    e. Đồng thời / thời điểm: race condition, TOCTOU (kiểm tra xong thì trạng
+       thái đã đổi), ID bị tái sử dụng, trạng thái chưa sẵn sàng / đã kết thúc.
+    f. Quyền: chạy không có quyền admin/root, đối tượng của user khác, đối
+       tượng được hệ thống bảo vệ.
+    g. Bảo mật: input do kẻ tấn công kiểm soát, injection (lệnh, log, format
+       string), path traversal, lộ thông tin, rò rỉ thông tin xác thực, hành
+       động phá huỷ trên đối tượng sai (cần cơ chế an toàn như dry-run, danh
+       sách không bao giờ được động vào).
+    h. Lỗi và dọn dẹp: mỗi lời gọi có thể thất bại thì xử lý thế nào, rò rỉ
+       bộ nhớ/handle, lỗi một phần (làm được một nửa thì trả về gì).
+    i. Hiệu năng / quy mô: số lượng lớn, dữ liệu lớn, vòng lặp không giới hạn,
+       timeout.
+    j. Tích hợp và test: build system, cách test tự động mà không gây hại
+       cho máy (chỉ thao tác trên đối tượng do test tự tạo), test trên từng
+       nền tảng.
+
+Bước 4 - Đánh giá độ khó và trạng thái
+  Thang độ khó (ước lượng cho 1 người đã quen ngôn ngữ và API hệ điều hành):
+    [1] Dễ          vài giờ; API rõ ràng, ít trường hợp biên
+    [2] Trung bình  0.5 - 1 ngày; có nhiều trường hợp biên cần test
+    [3] Khó         1 - 3 ngày; hành vi khác nhau theo phiên bản OS, cần test kỹ
+    [4] Rất khó     trên 3 ngày; API không chính thức / nhiều kiến trúc / dễ sai
+  Trạng thái:
+    [x] đã xong VÀ đã có test chứng minh
+    [~] đã làm nhưng chưa test được (ghi rõ thiếu điều kiện gì để test)
+    [ ] chưa làm
+    [?] cần người dùng quyết định (ghi rõ các lựa chọn và đề xuất của bạn)
+  Quy tắc trung thực:
+    - Không bao giờ đánh [x] cho việc chưa có test.
+    - Với việc [3] và [4], thêm một dòng giải thích VÌ SAO khó.
+    - Giới hạn còn lại sau khi làm (nếu có) phải ghi rõ bằng chữ "Giới hạn:".
+
+Bước 5 - Tóm tắt và thứ tự đề xuất
+  - Bảng đếm theo từng phần: tổng số việc, số việc theo từng mức độ khó, số
+    việc theo trạng thái. ĐẾM LẠI từ danh sách thật sau khi viết xong, không
+    ước lượng (nếu chạy được code thì dùng script để đếm).
+  - 3-5 việc khó nhất / rủi ro nhất, mỗi việc 1 dòng giải thích.
+  - Thứ tự làm đề xuất, dạng "B1 -> B4 -> C1 -> ...", kèm lý do ngắn: ưu tiên
+    việc gỡ được nhiều rủi ro hoặc là nền cho việc khác.
+
+---------------------------------------------------------------
+ĐỊNH DẠNG FILE KẾT QUẢ
+---------------------------------------------------------------
+  - File văn bản thuần, tiếng Việt có dấu, lưu UTF-8 (có BOM để Notepad
+    hiển thị đúng). Không dùng Markdown (không **, không #, không bảng |).
+  - Dòng không quá ~90 ký tự; dòng tiếp theo của một việc thụt lề thẳng cột
+    với mô tả.
+  - Bố cục:
+
+    <TÊN DỰ ÁN> - DANH SÁCH VIỆC CHO <PHẦN>
+    ======================================
+    Cập nhật: <ngày>
+    Module liên quan: <...>
+
+    HIỂU YÊU CẦU
+      <diễn đạt lại task, cách hiểu mặc định cho các chỗ mơ hồ>
+
+    CÂU HỎI CẦN LÀM RÕ VỚI NGƯỜI GIAO TASK
+      <câu [CHẶN] trước, rồi [SAU]; mỗi câu theo mẫu bên dưới>
+
+    Thang đo độ khó: <như trên>
+    Trạng thái: <như trên>
+    Ghi chú: thời gian chỉ là ước lượng để so sánh độ khó, không phải cam kết.
+
+    PHẦN A - ĐÃ XONG          (chỉ có nếu đã có code)
+    PHẦN B - CÒN PHẢI LÀM
+    PHẦN C - LIÊN QUAN NHƯNG THUỘC MODULE KHÁC   (nếu có)
+
+    TÓM TẮT
+      <bảng đếm, việc khó nhất, thứ tự đề xuất>
+
+  - Mẫu một việc:
+
+    B4. So khớp theo định danh file (chống TOCTOU, giải quyết luôn B3)
+      [ ] [3] B4.1  Linux: so st_dev + st_ino của file đích với stat("/proc/<pid>/exe")
+                    Vì sao khó: file có thể bị xoá khi process đang chạy, phải dùng
+                    inode thay cho path
+      [?] [1] B4.4  Path có alternate data stream ("app.exe:x"): chặn hay cho qua?
+                    Đề xuất: cho qua, vì rundll32 nạp được DLL từ stream
+      [~] [2] B4.5  Ổ subst: xử lý bằng định danh file; CHƯA TEST (cần lệnh subst)
+
+  - Mẫu một câu hỏi:
+
+    Q1. [CHẶN] Nếu path là một THƯ MỤC thì xử lý thế nào?
+        Vì sao cần hỏi : quyết định cách so khớp và mức độ nguy hiểm khi chạy
+        Lựa chọn        : a) báo lỗi, chỉ nhận path tới file chương trình
+                          b) kill mọi chương trình nằm trong thư mục đó
+                             (kể cả thư mục con) - thêm khoảng 0.5 ngày
+        Nếu không trả lời: chọn b, nhưng từ chối thư mục gốc (C:\, /)
+        Liên quan       : B2.6, C3.1
+
+    Q2. [SAU] Không tìm thấy chương trình nào đang chạy thì trả về gì?
+        Vì sao cần hỏi : script gọi chương trình sẽ dựa vào mã trả về
+        Lựa chọn        : a) 0 (thành công)   b) mã lỗi riêng
+        Nếu không trả lời: a
+        Liên quan       : C3.1
+
+---------------------------------------------------------------
+TRƯỚC KHI TRẢ KẾT QUẢ, TỰ KIỂM TRA
+---------------------------------------------------------------
+  [ ] Mọi chỗ mơ hồ của yêu cầu đã có cách hiểu mặc định hoặc thành việc [?].
+  [ ] Mỗi việc [?] đều có câu hỏi tương ứng; mỗi câu hỏi có [CHẶN]/[SAU],
+      lựa chọn, giả định mặc định và mã việc liên quan.
+  [ ] Phần câu hỏi đọc riêng vẫn hiểu được (người giao task không cần xem
+      phần còn lại của file).
+  [ ] Đã đi qua đủ 10 mục a-j của checklist edge case.
+  [ ] Mỗi việc có mã, độ khó, trạng thái, và mô tả kiểm chứng được.
+  [ ] Không có việc nào lớn hơn 3 ngày mà chưa tách.
+  [ ] Không có [x] nào thiếu test; mọi [~] đều ghi thiếu điều kiện gì.
+  [ ] Bảng tóm tắt khớp với số việc đếm lại từ danh sách.
+  [ ] Có thứ tự làm đề xuất kèm lý do.
+Sau file, trả lời ngắn gọn (dưới 15 dòng): vị trí file, số việc theo phần,
+3 việc khó nhất, các câu hỏi [CHẶN] cần hỏi người giao task trước khi bắt đầu.
+
+===== KẾT THÚC PROMPT =====

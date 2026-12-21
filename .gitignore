@@ -1,0 +1,19 @@
+# Build output and IDE state (machine-specific)
+out/
+build/
+.vs/
+.vscode/
+CMakeUserPresets.json
+*.user
+*.suo
+
+# Compiled files
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.lib
+*.a
+*.dll
+*.so

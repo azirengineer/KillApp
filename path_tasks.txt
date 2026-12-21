@@ -1,0 +1,168 @@
+﻿KILLAPP - DANH SÁCH VIỆC CHO PHẦN XỬ LÝ PATH
+============================================
+Cập nhật: 2026-12-22
+Mã nguồn:
+  KillApp/        chương trình: killapp.c/.h (API kill_process_from_path) và bản
+                  RÚT GỌN của ka_path, ka_utf8, ka_error (chỉ giữ hàm đang dùng)
+  ka_path_full/   module path ĐẦY ĐỦ để dùng lại sau này: ka_path.c/.h (đã gộp
+                  UTF-8 vào), ka_error.c/.h, CMakeLists.txt
+
+Thang đo độ khó (ước lượng cho 1 người đã quen C và API hệ điều hành):
+  [1] Dễ          vài giờ; API rõ ràng, ít trường hợp biên
+  [2] Trung bình  0.5 - 1 ngày; có nhiều trường hợp biên cần test
+  [3] Khó         1 - 3 ngày; hành vi khác nhau theo phiên bản OS, cần test kỹ
+  [4] Rất khó     trên 3 ngày; API không chính thức / nhiều kiến trúc / dễ sai
+
+Trạng thái:
+  [x] đã xong và đã test    [~] đã làm, chưa test được    [ ] chưa làm    [?] cần bạn quyết định
+  [-] đã bỏ theo yêu cầu
+
+Ghi chú: thời gian chỉ là ước lượng để so sánh mức độ khó, không phải cam kết.
+
+
+PHẦN A - ĐÃ XONG (để biết khối lượng đã làm)
+--------------------------------------------
+
+A1. Nhập liệu và chuẩn hoá cơ bản (cả Windows và Linux)
+  [x] [1] A1.1  Kiểm tra đầu vào: NULL, chuỗi rỗng, giới hạn độ dài (KA_PATH_MAX_LEN)
+  [x] [2] A1.2  Phân biệt path tuyệt đối / tương đối
+                (Windows: "C:foo" và "\foo" KHÔNG phải tuyệt đối)
+  [x] [2] A1.3  Ghép path tương đối với thư mục hiện hành
+                - Linux: getcwd, buffer tăng dần, cwd bị xoá (ENOENT)
+                - Windows: GetFullPathNameW, kể cả thư mục hiện hành riêng từng ổ ("=D:")
+  [x] [2] A1.4  Chuẩn hoá theo chuỗi: ".", "..", "//", dấu phân cách cuối,
+                giữ nguyên gốc (/, C:\, \\server\share)
+  [x] [1] A1.5  Lấy tên file cuối (ka_path_basename)
+  [x] [2] A1.6  So sánh path: Windows không phân biệt hoa thường (CompareStringOrdinal),
+                Linux so từng byte; lỗi thì trả "không bằng" (fail-closed)
+
+A2. Lấy tên thật trên đĩa (canonical)
+  [x] [2] A2.1  Linux: realpath, giải symlink; ".." phải xử lý SAU khi giải symlink
+  [x] [2] A2.2  Linux: file không tồn tại -> realpath thư mục cha + tên file
+  [x] [3] A2.3  Windows: GetFinalPathNameByHandleW (symlink, junction, chữ hoa/thường thật)
+  [x] [2] A2.4  Windows: tên ngắn 8.3 (PROGRA~1 -> Program Files), dự phòng GetLongPathNameW
+  [x] [2] A2.5  Windows: bỏ tiền tố \\?\ và \\?\UNC\; volume không có ký tự ổ thì giữ dạng chuỗi
+
+A3. Encoding
+  [x] [2] A3.1  UTF-8 <-> UTF-16 strict (WinAPI trên Windows, bộ mã hoá nhỏ trên Linux).
+                Bản đầy đủ nằm trong ka_path_full/ka_path (đã gộp từ ka_utf8)
+  [x] [1] A3.2  Không đọc theo ANSI code page (tránh "best-fit": U+FF3C -> '\')
+  [x] [2] A3.3  Làm sạch chuỗi để hiển thị / ghi log (ký tự điều khiển, bidi, UTF-8 lỗi):
+                ka_utf8_sanitize, chỉ còn trong ka_path_full (KillApp đã bỏ module log)
+
+A4. Bảo mật
+  [x] [2] A4.1  Chặn path thiết bị / namespace: \\.\..., \\?\GLOBALROOT, \\?\Volume{...}
+  [x] [3] A4.2  Tên thiết bị dành riêng: CON, NUL, COM1, LPT1, CONIN$..., kể cả có đuôi
+                và stream ("aux:x") - hành vi thay đổi giữa Windows 10 và 11
+  [x] [2] A4.3  Không mở path UNC / ổ mạng (tránh lộ NTLM hash, tránh treo)
+  [x] [2] A4.4  Nếu lỡ mở phải named pipe: SECURITY_IDENTIFICATION + kiểm tra GetFileType
+  [x] [1] A4.5  Từ chối ký tự điều khiển trong path Windows
+  [x] [1] A4.6  Tắt hộp thoại "insert a disk" khi ổ đĩa rời trống (SetThreadErrorMode)
+  [x] [2] A4.7  Chống tràn số khi tính kích thước, vòng lặp retry có giới hạn
+
+
+PHẦN B - PATH (làm ngày 2026-12-21, cập nhật 2026-12-22)
+--------------------------------------------------------
+
+B1. Tích hợp vào chương trình
+  [x] [1] B1.1  CMake viết đơn giản: thư viện ka_core + chương trình ví dụ "example",
+                C99, cờ bảo mật (MSVC /W4 /sdl /guard:cf; gcc -fstack-protector-strong,
+                _FORTIFY_SOURCE=2 khi Release, relro/now)
+  [x] [1] B1.2  API duy nhất: int kill_process_from_path(const char *path).
+                main.c chỉ là ví dụ gọi hàm (argv là ANSI trên Windows: dùng path ASCII)
+  [-] [2] B1.3  Test (KillApp/tests, ctest): đã bỏ theo yêu cầu, thư mục đã xoá
+  [-] [2] B1.4  ka_path_absolute_ex / ka_path_canonical_ex: đã bỏ cùng struct ka_error
+                khi đơn giản hoá module error
+  [x] [2] B1.5  Tách module path đầy đủ ra ka_path_full/, gộp UTF-8 vào ka_path.
+                Chống redefinition khi dùng chung với ka_utf8:
+                - header: khai báo trùng với ka_utf8.h nằm trong include guard KA_UTF8_H
+                  -> include 2 header theo thứ tự nào cũng được
+                - link: đã có ka_utf8.c khác thì build ka_path.c với -DKA_PATH_NO_UTF8
+                  -> không trùng symbol
+  [x] [1] B1.6  Dọn KillApp: bỏ module log; xoá hàm không dùng (ka_path_absolute,
+                ka_path_strerror, ka_utf8_to_wide / validate / sanitize, ka_wide_free,
+                ka_module_str, ...). Các hàm này vẫn còn đủ trong ka_path_full
+
+B2. Trường hợp biên
+  [x] [2] B2.1  Path > 260 ký tự: mở bằng tiền tố \\?\ (đã test với path ~330 ký tự).
+                Giới hạn: thư mục hiện hành và CreateProcess vẫn bị giới hạn 260
+                nếu chương trình không khai báo longPathAware trong manifest
+  [~] [2] B2.2  Ổ subst / mount point: xử lý bằng định danh file (B4); CHƯA TEST thật
+  [~] [2] B2.3  Ổ map mạng -> \\server\share (WNetGetConnectionW, không kết nối server);
+                CHƯA TEST (máy test không có share mạng)
+  [x] [3] B2.4  Linux > PATH_MAX: ka_path_file_id / ka_path_is_dir đi từng thư mục
+                bằng openat. Chuỗi canonical vẫn là dạng chuẩn hoá theo chuỗi
+  [x] [1] B2.5  ADS: QUYẾT ĐỊNH cho qua (rundll32 nạp được DLL từ stream)
+
+B3. Giới hạn của so sánh chuỗi (giải quyết bằng B4)
+  [~] [3] B3.1  Thư mục phân biệt hoa thường: khi biết định danh của cả hai file thì
+                định danh quyết định -> không khớp nhầm. CHƯA TEST thật (cần fsutil)
+  [~] [3] B3.2  Linux casefold: target là FILE thì đúng (định danh). Target là THƯ MỤC
+                vẫn so chuỗi -> có thể bỏ sót trên mount không phân biệt hoa thường
+  [x] [3] B3.3  Hard link: đã test (chạy bằng tên link, kill bằng tên gốc)
+  [x] [1] B3.4  Unicode: QUYẾT ĐỊNH không chuẩn hoá NFC/NFD (ghi trong ka_path.h)
+
+B4. So khớp theo định danh file
+  [x] [3] B4.1  Linux: st_dev + st_ino, qua /proc/<pid>/exe (cả file đã xoá)
+  [x] [3] B4.2  Windows: FileIdInfo 128-bit, dự phòng BY_HANDLE_FILE_INFORMATION
+  [x] [2] B4.3  Định danh quyết định; so chuỗi canonical khi thiếu định danh,
+                hoặc khi image đã bị xoá / thay thế (Linux)
+
+
+PHẦN C - PROCESS / KILL (module killapp.c)
+-------------------------------------------------
+
+C1. Path image của process
+  [x] [2] C1.1  Windows: QueryFullProcessImageNameW (PROCESS_QUERY_LIMITED_INFORMATION)
+  [x] [2] C1.2  Linux: readlink /proc/<pid>/exe, kiểm tra lại PID sau khi đọc
+  [x] [3] C1.3  Linux: image đã xoá (" (deleted)") và bị thay file mới: đã test
+  [-] [2] C1.4  --debug-privilege (SeDebugPrivilege): đã bỏ cùng tool main.c.
+                Không đủ quyền mở process của user khác thì process đó được bỏ qua
+                (không đọc được path image nên không khớp, không tính là lỗi)
+
+C2. rundll32 (Windows)
+  [x] [1] C2.1  Nhận biết: tên rundll32.exe, hoặc hard link tới rundll32 hệ thống
+  [x] [3] C2.2  Liệt kê module đã nạp (EnumProcessModulesEx + GetMappedFileNameW)
+  [x] [3] C2.3  WOW64: đã test rundll32 32-bit từ tool 64-bit và bản build x86.
+                Giới hạn: tool 32-bit không đọc được module / PEB của process
+                64-bit -> chỉ còn command line với path tuyệt đối. Nên build x64
+  [x] [4] C2.4  Command line: NtQueryInformationProcess (Win 8.1+); thư mục hiện
+                hành của process đọc từ PEB (64 và 32 bit, cả process đang suspend)
+  [x] [4] C2.5  Phân tích: có nháy / không nháy / có dấu cách (trả cả 2 cách đọc),
+                thêm ".dll", path tương đối theo thư mục của rundll32, thư mục
+                Windows, thư mục hiện hành của process.
+                Giới hạn: không tìm theo PATH của process, không xét KnownDLLs
+  [x] [3] C2.6  Kiểm tra cả module lẫn command line (đã test process suspend,
+                DLL chưa nạp)
+  [x] [2] C2.7  Linux: QUYẾT ĐỊNH không xử lý wine rundll32, không kill theo .so
+
+C3. Kill
+  [x] [2] C3.1  kill_process_from_path: 0 = hoàn tất (hoặc không process nào khớp),
+                KA_ERR_PARTIAL = kill được một phần, không kill được process nào thì
+                trả mã lỗi đầu tiên; quét lại tối đa 5 lượt khi còn process mới khớp.
+                Không in gì ra màn hình: giá trị trả về là kết quả duy nhất
+  [x] [3] C3.2  Chống PID tái sử dụng: Windows giữ handle; Linux pidfd (kernel >= 5.3),
+                kernel cũ dùng start time (còn khe hở cỡ micro giây, có ghi chú)
+  [x] [1] C3.3  Không bao giờ kill: chính nó, PID 0/4, process critical, init;
+                từ chối target là thư mục gốc (C:\, /)
+
+
+TÓM TẮT
+-------
+  Phần A (path, đợt 1)   : 21 việc  -  xong 21, chưa test 0, bỏ 0
+  Phần B (path, đợt 2)   : 18 việc  -  xong 12, chưa test 4, bỏ 2
+  Phần C (process/kill)  : 14 việc  -  xong 13, chưa test 0, bỏ 1
+
+  [~] = đã làm nhưng chưa test được trên máy này (cần subst, share mạng hoặc
+        fsutil) - nên test thêm trên máy thật trước khi dùng.
+
+  Kiểm tra gần nhất (2026-12-22):
+  - KillApp: MSVC /W4 /WX /sdl /analyze (x64, x86), build CMake x64-debug;
+    Linux gcc -fanalyzer, clang. Chạy thử example trên process tự tạo: exe trong
+    thư mục, rundll32 nạp DLL (rundll32 chạy DLL khác không bị kill), target là
+    thư mục.
+  - ka_path_full: MSVC /analyze (x64, x86), gcc -fanalyzer, clang, ASan/UBSan;
+    chương trình thử gọi đủ các hàm UTF-8 và path; include cùng ka_utf8.h theo
+    2 thứ tự với -Wredundant-decls; link cùng ka_utf8.c với KA_PATH_NO_UTF8.
+  - Trước khi bỏ test (2026-12-21): ctest Windows 8/8 (x64-debug, x64-release,
+    x86-debug), Linux 7/7, ASan/UBSan, nhánh không có pidfd, test kill lặp 10 lần.
