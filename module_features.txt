@@ -1,0 +1,236 @@
+KILLAPP - TÍNH NĂNG CỦA CÁC MODULE
+==================================
+Cập nhật: 2026-12-23
+Ngôn ngữ: C99, chạy trên Windows và Linux. Không dùng goto, không có biến toàn cục.
+
+Bố cục mã nguồn
+  KillApp/        chương trình chính (thư viện tĩnh ka_core + ví dụ "example")
+                    killapp.c/.h   API kill_process_from_path()
+                    ka_path.c/.h   xử lý path (bản RÚT GỌN, chỉ giữ hàm đang dùng)
+                    ka_utf8.c/.h   chuyển đổi UTF-8 <-> wchar_t (bản rút gọn)
+                    ka_error.c/.h  mã lỗi dùng chung
+                    main.c         chương trình ví dụ
+  ka_path_full/   module path ĐẦY ĐỦ để dùng lại ở dự án khác (thư viện ka_path):
+                    ka_path.c/.h   path + UTF-8 (đã gộp ka_utf8 vào)
+                    ka_error.c/.h  giống hệt bản trong KillApp/
+
+Thư viện liên kết trên Windows: psapi, advapi32, mpr.
+
+
+1. killapp (killapp.h / killapp.c) - KILL PROCESS THEO PATH
+-----------------------------------------------------------
+API duy nhất:
+  int kill_process_from_path(const char *path);
+
+Đầu vào
+  - path dạng UTF-8, tuyệt đối hoặc tương đối (so với thư mục hiện hành).
+  - path là FILE      -> kill mọi process có file thực thi là file đó;
+                         trên Windows kill thêm các rundll32 đang chạy file đó như DLL.
+  - path là THƯ MỤC   -> kill mọi process (và rundll32 chạy DLL) nằm ở bất kỳ đâu
+                         bên trong thư mục đó (kể cả thư mục con).
+  - Từ chối thư mục gốc ("C:\", "/") vì sẽ khớp toàn bộ máy -> KA_ERR_INVALID_ARG.
+
+Kết quả trả về
+  0  (KA_OK)              tất cả process khớp đã bị kill, hoặc không có process nào khớp
+  1  KA_ERR_INVALID_ARG   path NULL / rỗng / là thư mục gốc
+  8  KA_ERR_ACCESS_DENIED không kill được process khớp (không đủ quyền / được bảo vệ)
+  9  KA_ERR_TIMEOUT       đã kill nhưng process không thoát trong 5 giây
+  10 KA_ERR_PARTIAL       kill được một số, một số không
+  ... các mã khác của ka_error.h (lỗi path, hết bộ nhớ, lỗi hệ điều hành)
+  Hàm không in gì ra màn hình: giá trị trả về là báo cáo duy nhất.
+
+Cách so khớp process
+  - Chuẩn hoá path đích một lần (ka_path_canonical) và lấy định danh file (file ID).
+  - Process khớp nếu file thực thi của nó là file đích:
+      * so theo FILE ID khi biết cả hai (nhận ra hard link, ổ subst, mount point,
+        tên ngắn 8.3, thư mục phân biệt hoa thường);
+      * nếu không có file ID thì so theo path canonical (file đã bị xoá trên Linux,
+        file trên ổ mạng);
+      * target là thư mục: kiểm tra path của process nằm trong thư mục (ka_path_is_under).
+  - Linux: nhận ra image đã bị xoá (" (deleted)" trong /proc/<pid>/exe) và vẫn so
+    được bằng inode thật đang chạy.
+
+Xử lý rundll32 (chỉ Windows)
+  - Nhận diện rundll32 theo tên "rundll32.exe" hoặc theo file ID của rundll32 hệ
+    thống (bắt được cả hard link đổi tên).
+  - Khớp nếu DLL đích có trong danh sách module đã nạp (EnumProcessModulesEx +
+    GetMappedFileNameW, đổi đường dẫn thiết bị \Device\... về dạng ổ đĩa).
+  - Hoặc khớp theo dòng lệnh (khi DLL chưa kịp nạp): đọc command line của process
+    (NtQueryInformationProcess), tách tham số DLL đúng như rundll32 đọc:
+      rundll32.exe "C:\Program Files\x.dll",Entry   -> C:\Program Files\x.dll
+      rundll32 C:\dir\x.dll,Entry                    -> C:\dir\x.dll
+      rundll32 shell32.dll Control_RunDLL            -> shell32.dll
+    Không có dấu nháy mà có khoảng trắng trước dấu phẩy: thử cả hai cách đọc.
+  - Tham số DLL tương đối được giải như LoadLibrary: thêm ".dll" nếu thiếu đuôi,
+    thử thư mục của rundll32, thư mục Windows, thư mục hiện hành CỦA PROCESS ĐÓ
+    (đọc từ PEB, hỗ trợ cả process 32-bit khi tool chạy 64-bit). Path "\dir\x.dll"
+    dùng ổ đĩa của thư mục hiện hành; dạng "D:x.dll" bị bỏ qua.
+  - Hỗ trợ DLL nằm trong alternate data stream ("file.txt:evil.dll").
+
+An toàn khi kill
+  - Mỗi process được mở MỘT lần (HANDLE trên Windows, pidfd trên Linux), so khớp và
+    kill qua chính handle đó -> PID bị tái sử dụng không thể bị kill nhầm.
+    Linux không có pidfd (kernel < 5.3): kiểm tra lại thời điểm khởi động của process
+    (/proc/<pid>/stat) trước khi gửi SIGKILL.
+  - Mở process với quyền cao nhất được cấp: kill+đọc bộ nhớ, rồi kill, rồi chỉ query.
+  - Không bao giờ kill: chính tiến trình gọi, PID 0/4 (Windows), process critical
+    của Windows (IsProcessCritical, tra động để vẫn chạy trên Windows 7), PID 1 init
+    (Linux).
+  - Process không mở/không đọc được (của user khác, không có quyền admin) được bỏ qua.
+  - Kill: TerminateProcess (Windows) / SIGKILL qua pidfd_send_signal hoặc kill()
+    (Linux), rồi chờ process thoát tối đa 5 giây (zombie coi như đã chết).
+  - Quét lại tối đa 5 lượt khi còn xuất hiện process khớp mới (bắt process con được
+    tạo ra trong lúc đang kill); process đã xử lý không bị xử lý lại.
+  - Mọi kích thước được kiểm tra tràn số, vòng lặp thử lại có giới hạn, dữ liệu đọc
+    từ process khác được coi là không tin cậy.
+
+
+2. ka_path - XỬ LÝ PATH (Windows / Linux)
+-----------------------------------------
+Quy ước: mọi chuỗi vào/ra là UTF-8, tối đa KA_PATH_MAX_LEN = 32767 byte. Hàm tạo
+chuỗi sẽ cấp phát; giải phóng bằng ka_path_free() (đồng thời gán con trỏ về NULL).
+Khi lỗi, con trỏ kết quả luôn là NULL.
+
+Các hàm
+  ka_path_is_absolute(path)     kiểm tra path tuyệt đối (thuần cú pháp).
+                                Linux: bắt đầu bằng '/'. Windows: "X:\", "X:/", UNC
+                                "\\server\share". "\foo" và "X:foo" KHÔNG tuyệt đối.
+  ka_path_absolute(path, &out)  [chỉ bản ka_path_full] biến thành path tuyệt đối và
+                                chuẩn hoá theo chuỗi, không chạm ổ đĩa.
+  ka_path_canonical(path, &out) path tuyệt đối + chuẩn hoá + lấy tên thật trên đĩa.
+                                Đây là dạng dùng để so khớp với process.
+  ka_path_equal(a, b)           so sánh như hệ thống file: Windows không phân biệt hoa
+                                thường (CompareStringOrdinal), Linux so từng byte.
+                                Lỗi bất kỳ -> "không bằng" (fail-closed).
+  ka_path_basename(path)        con trỏ tới thành phần cuối ("notepad.exe"); "" nếu path
+                                kết thúc bằng dấu phân cách.
+  ka_path_is_under(parent, child)
+                                child nằm HẲN bên trong parent ("C:\App" chứa
+                                "C:\App\bin\x.exe", không chứa "C:\Apple\x.exe" hay
+                                chính "C:\App").
+  ka_path_is_dir(path)          path là thư mục tồn tại (theo symlink).
+  ka_path_file_id(path, &id)    định danh file: Windows = serial volume + file ID 128-bit
+                                (FileIdInfo; Windows 7 dùng file index 64-bit);
+                                Linux = st_dev + st_ino (chạy được cả với
+                                /proc/<pid>/exe đã bị xoá và path dài hơn PATH_MAX).
+  ka_file_id_equal(a, b)        hai định danh có cùng một file không.
+  ka_path_free(&p)              giải phóng chuỗi kết quả.
+  ka_path_strerror(status)      [chỉ bản ka_path_full] mô tả lỗi theo ngữ cảnh path.
+
+Chuẩn hoá (absolute / canonical)
+  - Ghép path tương đối với thư mục hiện hành (Linux: getcwd với buffer tăng dần,
+    xử lý cwd đã bị xoá; Windows: GetFullPathNameW, gồm cả thư mục hiện hành riêng
+    từng ổ "=D:" cho dạng "D:foo").
+  - Giải ".", "..", gộp dấu phân cách lặp, bỏ dấu phân cách cuối (trừ ở gốc), giữ
+    nguyên gốc (/, C:\, \\server\share).
+  - Windows: đổi '/' thành '\', bỏ tiền tố "\\?\" và "\\?\UNC\".
+
+Lấy tên thật (canonical)
+  - Linux: realpath, giải symlink; ".." được xử lý SAU khi giải symlink. File không
+    tồn tại -> realpath thư mục cha + tên file.
+  - Windows: GetFinalPathNameByHandleW (giải symlink, junction, chữ hoa/thường thật
+    trên đĩa); tên ngắn 8.3 -> tên dài (PROGRA~1 -> Program Files), dự phòng
+    GetLongPathNameW. Volume không có ký tự ổ thì giữ dạng chuỗi.
+  - File không tồn tại hoặc nằm trên ổ mạng: trả kết quả theo chuỗi (vẫn KA_OK), vì
+    process có thể đang chạy từ file đã bị xoá hoặc di chuyển.
+  - Ổ mạng đã map được đổi sang dạng UNC ("Z:\x" -> "\\server\share\x") bằng
+    WNetGetConnectionW, KHÔNG kết nối tới server.
+  - Path từ MAX_PATH ký tự trở lên được mở với tiền tố "\\?\".
+
+Bảo mật
+  - Windows bắt buộc UTF-8 hợp lệ, không có fallback ANSI (tránh "best-fit" mapping
+    biến ký tự lạ thành '\' và gây traversal).
+  - Từ chối path thiết bị / namespace ("\\.\...", "\\?\GLOBALROOT...", tên dành
+    riêng đứng một mình như NUL) và ký tự điều khiển -> KA_ERR_UNSUPPORTED.
+  - Path có thành phần cuối là tên dành riêng ("C:\x\COM1.txt") chỉ trả về dạng chuỗi,
+    không bao giờ mở.
+  - Path UNC / ổ mạng chỉ chuẩn hoá theo chuỗi, không bao giờ mở -> không thể kích
+    hoạt xác thực SMB hay kết nối named pipe từ tham số path.
+  - Không chuẩn hoá Unicode (NFC/NFD), vì NTFS/ext4 lưu tên nguyên trạng.
+  - Giữ nguyên alternate data stream (rundll32 có thể nạp DLL từ stream).
+
+Giới hạn đã biết
+  - Kết quả là ảnh chụp tại thời điểm gọi (TOCTOU): hệ thống file có thể đổi ngay sau.
+  - Path tương đối phụ thuộc thư mục hiện hành của cả process: không đổi nó từ luồng
+    khác trong lúc gọi.
+  - Thư mục hiện hành trên Windows vẫn bị giới hạn MAX_PATH nếu chương trình không bật
+    long-path (manifest + registry).
+
+
+3. ka_utf8 - CHUYỂN ĐỔI UTF-8 <-> wchar_t (STRICT)
+---------------------------------------------------
+wchar_t là UTF-16 trên Windows, UTF-32 trên Linux; cả hai đều được hỗ trợ.
+  Windows: MultiByteToWideChar / WideCharToMultiByte với cờ báo lỗi ký tự sai.
+  Linux  : bộ mã hoá nhỏ tự viết (không phụ thuộc locale như iconv/mbstowcs).
+  Hai bên cho kết quả giống nhau; không phụ thuộc locale hay code page ANSI.
+
+Các hàm
+  ka_utf8_from_wide(w, &out)         chuỗi wchar_t kết thúc NUL -> UTF-8.
+  ka_utf8_from_wide_n(w, len, &out)  len đơn vị wchar_t -> UTF-8.
+  ka_utf8_to_wide_n(s, len, &out)    len byte UTF-8 -> chuỗi wchar_t.
+  ka_utf8_free(&s)                   giải phóng chuỗi UTF-8, gán về NULL.
+  Chỉ có trong bản ka_path_full:
+  ka_utf8_to_wide(s, &out)           UTF-8 kết thúc NUL -> wchar_t.
+  ka_utf8_validate(s)                kiểm tra UTF-8 hợp lệ, không cấp phát.
+  ka_utf8_sanitize(dst, size, src)   tạo bản sao in được một dòng để ghi log (CWE-117):
+                                     ký tự điều khiển, ký tự ngắt dòng Unicode, ký tự
+                                     đảo chiều bidi, byte UTF-8 sai -> '?'; cắt đúng
+                                     ranh giới ký tự. Chỉ để hiển thị, không dùng so sánh.
+  ka_wide_free(&w)                   giải phóng chuỗi wchar_t, gán về NULL.
+
+Độ chặt (RFC 3629 / Unicode 15, không bao giờ "cố gắng đoán")
+  - Từ chối UTF-8 overlong, surrogate mã hoá (U+D800..U+DFFF), > U+10FFFF, chuỗi byte
+    sai hoặc bị cắt -> KA_ERR_ENCODING.
+  - Từ chối surrogate UTF-16 lẻ, giá trị UTF-32 âm hoặc > U+10FFFF.
+  - Không bao giờ thay bằng U+FFFD hay '?' (tránh hai tên khác nhau thành một, CWE-176).
+  - Đầu vào có độ dài (hàm _n) chứa NUL -> KA_ERR_INVALID_ARG (CWE-158).
+  - Giới hạn KA_UTF8_MAX_LEN = 131071 đơn vị, đủ cho mọi chuỗi Windows (32767 đơn vị
+    UTF-16 -> tối đa 98301 byte UTF-8), nên kết quả luôn chuyển ngược lại được.
+  - Không có trạng thái toàn cục: an toàn đa luồng.
+
+
+4. ka_error - MÃ LỖI DÙNG CHUNG
+-------------------------------
+Mọi hàm ka_* trả về KA_OK (0) hoặc một trong các mã (giá trị cố định, chỉ thêm mới):
+  0  KA_OK                 thành công
+  1  KA_ERR_INVALID_ARG    NULL, rỗng hoặc đầu vào bị cấm
+  2  KA_ERR_TOO_LONG       vượt giới hạn độ dài
+  3  KA_ERR_NO_MEMORY      cấp phát thất bại
+  4  KA_ERR_ENCODING       UTF-8 / UTF-16 không hợp lệ
+  5  KA_ERR_UNSUPPORTED    loại đầu vào bị từ chối (vd. path thiết bị)
+  6  KA_ERR_SYSTEM         lỗi hệ điều hành khác
+  7  KA_ERR_NOT_FOUND      file hoặc process không tồn tại
+  8  KA_ERR_ACCESS_DENIED  không đủ quyền
+  9  KA_ERR_TIMEOUT        không xong kịp thời gian
+  10 KA_ERR_PARTIAL        chỉ làm được cho một số đối tượng
+  11 KA_ERR_INTERNAL       lỗi logic (trạng thái không mong đợi)
+
+Các hàm
+  ka_err_str(code)        mô tả tiếng Anh ngắn ("access denied"), không bao giờ NULL.
+  ka_os_error_last()      GetLastError() trên Windows, errno trên Linux.
+  ka_err_from_os(err)     đổi mã lỗi hệ điều hành sang mã KA_* gần nhất
+                          (vd. ERROR_FILE_NOT_FOUND -> NOT_FOUND, ERROR_ACCESS_DENIED /
+                          ERROR_PRIVILEGE_NOT_HELD -> ACCESS_DENIED; 0 -> KA_OK; không
+                          biết -> KA_ERR_SYSTEM).
+
+
+5. main.c - CHƯƠNG TRÌNH VÍ DỤ ("example")
+------------------------------------------
+  example C:\Tools\app.exe     kill mọi process đang chạy app.exe
+  example C:\Tools\evil.dll    kill mọi rundll32 đang chạy evil.dll
+  example C:\Tools             kill mọi thứ chạy từ C:\Tools
+  In "done" nếu thành công, ngược lại in mã lỗi và mô tả; mã thoát = mã lỗi.
+  Lưu ý: dùng argv của main() (code page ANSI trên Windows) nên chỉ đúng với path
+  ASCII; path Unicode cần đọc bằng wmain/CommandLineToArgvW + ka_utf8_from_wide.
+
+
+6. BUILD (CMake >= 3.15)
+------------------------
+  - C99, tắt extension của trình biên dịch.
+  - MSVC: /W4 /sdl /guard:cf /utf-8, link /guard:cf /DYNAMICBASE /NXCOMPAT.
+  - GCC/Clang: -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow
+    -Wformat=2 -Wvla -fstack-protector-strong; Release thêm _FORTIFY_SOURCE=2;
+    Linux link với relro, now, noexecstack.
+  - ka_path_full dùng ở dự án khác: add_subdirectory(ka_path_full) +
+    target_link_libraries(app ka_path). Nếu dự án cũng biên dịch ka_utf8.c thì build
+    ka_path.c với -DKA_PATH_NO_UTF8 để không định nghĩa hàm hai lần.
